@@ -1,7 +1,10 @@
-# Riverfield Super Prompt Generator v0.3
+# Riverfield Super Prompt v0.4 — Control Center V7
 
-Add-on for the user's existing pi-H3 Control Center workflow.
-No model weights, no pip dependencies, no ComfyUI core changes.
+Additive upgrade. All five original node classes and their methods remain
+intact. V4–V6 workflows stay compatible. The V7 workflow adds three nodes;
+existing model filenames, system prompts, generation switches, seeds, SLA,
+pi-H3 settings, resolution, length, native merge, and both Relay VSR branches
+are unchanged.
 
 ## Installation
 
@@ -11,86 +14,118 @@ Via the registry / ComfyUI Manager:
 comfy node install riverfield-super-prompt
 ```
 
-Or manually: clone or extract the folder `ComfyUI-Riverfield-SuperPrompt` into
-`ComfyUI/custom_nodes/`, restart ComfyUI and refresh the UI.
+Or manually:
 
-Then import the workflow that matches the version you need:
-`workflows/pi-H3-1_5-DWD-Control-Center-v6-ImmediateDWD.json` for v0.3, or
-`workflows/pi-H3-1_5-DWD-Control-Center-v4-SuperPrompt.json` for the plain
-v0.2 flow. All existing dependencies, including ComfyUI-Simple-Prompt-Batcher
-and piFlow, must still be installed.
+1. Back up your current custom-node directory and save open workflows.
+2. Copy the files from the archive's `ComfyUI-Riverfield-SuperPrompt/`
+   directory into the already-installed custom-node directory. **Merge the
+   folder; do not delete it** (retain the current registry metadata, LICENSE,
+   and existing workflow files).
+3. Restart ComfyUI and refresh the frontend.
+4. Open the included V7 workflow
+   (`workflows/pi-H3-1_5-DWD-Control-Center-v7-Production.json`). V6 remains a
+   separate backup.
 
 ## Nodes
 
 | Node | Purpose |
 | --- | --- |
-| **Riverfield — Episode Brief** | Collects the brief, the episode duration in seconds and the native generator's token budget. Emits a JSON `request`. |
-| **Riverfield — Production Instructions** | Builds the system and user prompts from the request, the H3 native guide, the clip frame count and the generation mode. |
-| **Riverfield — Episode JSON to Batcher** | Parses and validates the generated plan and outputs `prepend`, `prompts`, `append` for the batcher. |
-| **Riverfield — Super Prompt Priority** | Lazy, list-aware switch between the manual prompt list and the generated one. |
-| **Riverfield — Sampler + DWD Capture** | Runs the native sampler and captures that clip's DWD pixels in the same call, before piFlow's bounded pixel cache can evict them (v0.3). |
+| **Riverfield — Episode Brief** | Brief, episode duration and native token budget, as a JSON `request`. |
+| **Riverfield — Production Instructions** | Builds the system and user prompts from the request and the H3 native guide. |
+| **Riverfield — Episode JSON to Batcher** | Validates the generated plan; outputs `prepend`, `prompts`, `append`. |
+| **Riverfield — Super Prompt Priority** | Lazy, list-aware switch between manual and generated prompt lists. |
+| **Riverfield — Sampler + DWD Capture** | Samples and captures that clip's DWD pixels in one call (v0.3). |
+| **Riverfield — Production Session V7** | Session ID, `resume` / `regenerate` / `off`, segment selection, audio context, clip MP4s. |
+| **Riverfield — Durable Prompt List** | Persists the exact selected prompt strings so a resume never calls the LLM again. |
+| **Riverfield — Sequential DWD Production** | Ordered sampling with an atomic checkpoint committed after every clip; also returns the decoded audio. |
 
-## Control Center
+## V7 — Production Session (Control Center)
 
-- **Super Prompt Generator — ON / OFF (priority)**: OFF by default. When OFF,
-  existing manual batching and existing Prompt Generator switch work as before.
-  When ON, the new lazy list-aware router uses only the production branch,
-  bypassing the original Prompt Generator even if its switch remains ON.
-- **Episode brief**: plot, characters, art direction, dialogue language, etc.
-- **Episode seconds**: target narrative duration in seconds.
-- **Max output tokens**: native TextGenerateV2 limit (up to 32768 on the
-  upstream version checked); lower limits may apply to a particular installed build.
-- **Duration** (existing control): duration of each H3 clip, not the episode.
-- **Generation mode** (existing control): OFF = T2VA without images; ON =
-  Ref2VA using the four existing reference image inputs. The original matching
-  system guide is reused verbatim with an added production JSON contract.
-- Existing seed, resolution, steps, VSR and all model names are unchanged.
+| Control | Behavior |
+| --- | --- |
+| session_id | Unique ID per production, e.g. room404_ep01. Use the same ID for recovery. |
+| mode = resume | New ID starts a new production; existing ID reuses exact saved prompts and checkpoints, samples missing segments only. Default. |
+| mode = regenerate | Re-samples only the chosen segment. All other base clips must already exist. Reassembles in original order. |
+| mode = off | No disk checkpoints, prompt-plan cache or individual MP4 exports. Audio context is independent; set it to 0 for ordinary independent sampling. |
+| regenerate_segment | 1-based index of the clip to replace. |
+| regenerate_seed_offset | Added to the fixed native seed for the chosen clip only. Increment to get a different attempt; 0 repeats the original seed. |
+| audio_context_seconds | Default 1.0 s (40 H3 audio latent frames); 0 disables. Max 3 s. |
+| save_clip_mp4 | Independent playable MP4 preview per segment, default on. No impact on raw checkpoint pixels. |
 
-The super writer runs a single native TextGenerateV2 call prior to producing
-a batch. Its plain-text marker envelope is parsed into a canonical JSON object by Python and validated before generation. The language model does not need to escape dialogue quotes or newlines. Valid legacy JSON is also accepted. The original Simple Prompt
-Batcher class receives three connected string fields (prepend, prompts, append).
-A second, hidden instance inside the H3 subgraph is used for production;
-the existing manual instance is untouched. Final prompt preview follows the
-selected route. The generated material is not automatically assembled or trimmed.
+To create a new episode, use a new session ID; do not reuse an existing ID
+with a different brief or render configuration. The ID contains only letters,
+digits, underscores and hyphens.
 
-For a first test, use 26 seconds episode duration and existing 13-second clip
-setting (two clips; actual duration based on the graph's frame rounding).
-All clips have the existing fixed length. The episode target is rounded up
-to whole clips; the final clip is instructed to resolve and hold its ending.
-Long productions remain subject to the installed native generator's actual
-output and context limits. Incomplete or malformed output fails before sampling,
-rather than silently rendering an incomplete episode. No automatic chunked
-LLM continuation is implemented in this first version.
+## Persistence and recovery
 
-## Validation
+ComfyUI/output/riverfield_sessions/<session_id>/
 
-The v4 workflow JSON is unchanged. Local pure Python tests for the new envelope, embedded quotes, legacy JSON, incomplete outputs and lazy list routing passed. No live
-ComfyUI instance or GPU render was available to test the installed native node
-versions and full graph execution. This is an additive experimental release.
+- plan.json: the exact ordered native prompt strings after the original
+  manual / enhanced / super writer routing. The lazy prompt cache bypasses
+  the writer completely during resume.
+- render.json: fingerprints of the production's prompt list and upstream
+  render configuration. Changed prompt, model, resolution, reference,
+  native seed, steps or audio context settings are rejected for an existing
+  session. For new content use a new ID; for recovery restore the settings.
+- segment_0001.pt etc: original DWD pixels and **actual sampled H3 audio
+  latent**, committed atomically immediately after each sampling call,
+  before audio decode, MP4 export or the next sampler call.
+- segment_0001_audio.pt etc: native decoded waveform, cached separately.
+- segment_0001.mp4 etc: playable native segment previews (if enabled).
+  The final merged video and both VSR paths consume the original pixels and
+  waveform, not the lossy preview export. Preview revision metadata ensures
+  a regenerated clip's export is refreshed.
 
-## Upgrade from v0.1
+If the run crashes after a checkpoint commit, restart ComfyUI, open V7
+with exactly the same source settings, enter the same session ID,
+select resume and run. The saved plan is reused and completed clips skip
+sampling; missing clips continue in order. If the failure was audio decode
+or MP4 encoding, the already committed DWD pixels survive. Corrupt
+checkpoints are rejected rather than silently accepted.
 
-Replace the existing custom-node folder with this folder (or overwrite its __init__.py); restart ComfyUI. Keep the same workflow JSON. A bounded preview of any rejected output will be printed in the local console for diagnosis.
+To improve only clip 3, set mode=regenerate, regenerate_segment=3 and a
+seed offset, then run. Other base checkpoints are not overwritten.
+Return to resume afterwards. The regenerated clip uses the previous
+saved clip's audio latent; later clips stay untouched, so review the
+outgoing audio boundary. Optional upscaler branches can rerun their normal
+processing when enabled; V7 does not checkpoint VSR intermediates.
 
-## v0.3 — immediate DWD pixel capture
+The raw checkpoints intentionally preserve exact native tensors, including
+float pixel precision. They can be large: 960 x 544 x 362 RGB float32
+frames alone are about 2.27 GB per 15 s clip; 60 s about 9 GB. A conservative
+free-space preflight runs before each new sampling call. Keep sufficient
+disk and RAM; this is not an unbounded streaming renderer.
 
-All v0.2 nodes and behavior are retained. The additional
-`RiverfieldSamplerDWDCapture` node invokes the installed native
-`SamplerCustomAdvanced` and installed piFlow `DWD Decode` for each
-individual list item, in the same node call. It returns both native
-latents and the DWD images. The workflow v6 uses the pixel output in
-CreateVideo and retains native audio VAE decoding, merge and VSR paths.
+## Experimental latent audio context (not crossfade)
 
-This avoids losing the first clips in a list longer than piFlow's four-run
-pixel cache. No piFlow source modification or cache-size increase is needed.
-Captured images remain referenced in host memory until downstream nodes
-have consumed them. Long productions still need sufficient RAM; this
-version does not persist each clip to disk or provide crash recovery.
+H3 uses a joint nested AV latent, with a [1,32,2,T] audio stream at 40 Hz.
+For each clip after the first, the previous output's last approximately
+one second of audio latent is passed directly to the same H3 DiT as an
+additional native `minimax_refs` block of kind audio, after existing
+reference blocks. No waveform re-encoding, no copy of the previous
+audio into the output, no changes to text prompt or video length. This
+build uses the native model's reference layout so the new target timeline
+follows the reference span. The method is experimental: the generated
+soundtrack may still change, or repeat speech/music, at a boundary. Audio
+continuity must be assessed on real renders. Disable with 0.0 and a fresh
+session ID for comparison.
 
-Install by replacing the v0.2 nodepack files in the existing
-ComfyUI-Riverfield-SuperPrompt directory (backup first), then restart ComfyUI
-and import v6. Do not restart a session containing unsaved renders that
-you still want to recover. Native ComfyUI and piFlow remain dependencies.
+## Validation and first run
 
-The node loads `SamplerCustomAdvanced` from ComfyUI and `DWD Decode` from the
-installed piFlow pack at call time, so neither is copied nor patched here.
+- Python compilation succeeded.
+- Ten CPU tests with mocked native tensor/sampler/VAE/video interfaces:
+  lazy prompt reuse, interrupted 3-clip job resume, previous latent
+  forwarding, selective replacement, audio-decode and MP4 retry, changed
+  render setting rejection, off mode, missing checkpoints and atomic writes.
+- Existing production prompt parser / native guide / lazy route tests pass.
+- Workflow link graph and V6 settings preservation checked.
+- No real ComfyUI/ROCm GPU run here. The upstream native source signatures
+  for H3 conditioning, sampler, audio decode and video creation were reviewed;
+  compatibility with the user's installed builds and perceptual audio
+  continuity require a local test.
+
+Start with a new session ID, 2 steps, 0.5 MP, two 5–10 second clips,
+Super Prompt ON, both VSR switches OFF. Run once, then run again in resume
+mode: the logs should show restored prompts and two RESTORED clips with
+no H3 sampling. Finally regenerate only clip 2. Compare the actual sound
+joins with a separate run with audio context disabled.

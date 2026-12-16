@@ -288,3 +288,17 @@ NODE_DISPLAY_NAME_MAPPINGS = {
     "RiverfieldEpisodeJSON": "Riverfield — Episode JSON to Batcher",
     "RiverfieldPromptPriority": "Riverfield — Super Prompt Priority",
 }
+
+# V7 production features. Keep all original V0.3 node IDs and code intact.
+from .production import RiverfieldProductionSession, RiverfieldProductionPromptCache, RiverfieldEpisodeSampler
+
+NODE_CLASS_MAPPINGS.update({
+    "RiverfieldProductionSession": RiverfieldProductionSession,
+    "RiverfieldProductionPromptCache": RiverfieldProductionPromptCache,
+    "RiverfieldEpisodeSampler": RiverfieldEpisodeSampler,
+})
+NODE_DISPLAY_NAME_MAPPINGS.update({
+    "RiverfieldProductionSession": "Riverfield — Production Session V7",
+    "RiverfieldProductionPromptCache": "Riverfield — Durable Prompt List",
+    "RiverfieldEpisodeSampler": "Riverfield — Sequential DWD Production",
+})
