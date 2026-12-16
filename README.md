@@ -1,15 +1,7 @@
-# RiverField Super Prompt Generator
+# Riverfield Super Prompt Generator v0.3
 
-Episode-level prompt planning for **MiniMax-H3** video workflows in ComfyUI.
-
-An LLM writes the whole episode once: a shared prompt prefix, one native shot
-timeline per generated clip, and a shared audio suffix. Python parses that
-plain-text envelope, validates it, and feeds the pieces into
-[Simple Prompt Batcher](https://github.com/ai-joe-git/ComfyUI-Simple-Prompt-Batcher).
-Nothing is sampled until the plan is complete and consistent.
-
-- No model weights, no pip dependencies, no ComfyUI core patches.
-- Purely additive: an OFF switch leaves an existing graph untouched.
+Add-on for the user's existing pi-H3 Control Center workflow.
+No model weights, no pip dependencies, no ComfyUI core changes.
 
 ## Installation
 
@@ -19,127 +11,86 @@ Via the registry / ComfyUI Manager:
 comfy node install riverfield-super-prompt
 ```
 
-Or manually, by cloning into `ComfyUI/custom_nodes/`:
+Or manually: clone or extract the folder `ComfyUI-Riverfield-SuperPrompt` into
+`ComfyUI/custom_nodes/`, restart ComfyUI and refresh the UI.
 
-```bash
-git clone https://github.com/ai-joe-git/ComfyUI-Riverfield-SuperPrompt
-```
-
-Restart ComfyUI. `requirements.txt` is intentionally absent: this node only uses
-the Python standard library.
+Then import the workflow that matches the version you need:
+`workflows/pi-H3-1_5-DWD-Control-Center-v6-ImmediateDWD.json` for v0.3, or
+`workflows/pi-H3-1_5-DWD-Control-Center-v4-SuperPrompt.json` for the plain
+v0.2 flow. All existing dependencies, including ComfyUI-Simple-Prompt-Batcher
+and piFlow, must still be installed.
 
 ## Nodes
 
 | Node | Purpose |
 | --- | --- |
-| **Riverfield — Episode Brief** | Collects the brief, the target episode duration in seconds and the native generator's token budget. Emits a JSON `request`. |
-| **Riverfield — Production Instructions** | Builds the system and user prompts for the native text generator from the request, the H3 native guide, the clip frame count and the generation mode. Also emits the token limit and how many clips the episode needs. |
-| **Riverfield — Episode JSON to Batcher** | Parses the generated plan (delimited envelope, fenced block or legacy JSON), validates it, and outputs `prepend`, `prompts` and `append` for the batcher. |
-| **Riverfield — Super Prompt Priority** | Lazy, list-aware switch. Routes either the existing manual prompt list or the generated production list, and never evaluates the branch it does not use. |
+| **Riverfield — Episode Brief** | Collects the brief, the episode duration in seconds and the native generator's token budget. Emits a JSON `request`. |
+| **Riverfield — Production Instructions** | Builds the system and user prompts from the request, the H3 native guide, the clip frame count and the generation mode. |
+| **Riverfield — Episode JSON to Batcher** | Parses and validates the generated plan and outputs `prepend`, `prompts`, `append` for the batcher. |
+| **Riverfield — Super Prompt Priority** | Lazy, list-aware switch between the manual prompt list and the generated one. |
+| **Riverfield — Sampler + DWD Capture** | Runs the native sampler and captures that clip's DWD pixels in the same call, before piFlow's bounded pixel cache can evict them (v0.3). |
 
-### Episode Brief
+## Control Center
 
-| Input | Type | Default | Range |
-| --- | --- | --- | --- |
-| `brief` | STRING (multiline) | — | must be non-empty |
-| `episode_seconds` | INT | 26 | 3 – 360000 |
-| `max_output_tokens` | INT | 8192 | 512 – 32768 |
+- **Super Prompt Generator — ON / OFF (priority)**: OFF by default. When OFF,
+  existing manual batching and existing Prompt Generator switch work as before.
+  When ON, the new lazy list-aware router uses only the production branch,
+  bypassing the original Prompt Generator even if its switch remains ON.
+- **Episode brief**: plot, characters, art direction, dialogue language, etc.
+- **Episode seconds**: target narrative duration in seconds.
+- **Max output tokens**: native TextGenerateV2 limit (up to 32768 on the
+  upstream version checked); lower limits may apply to a particular installed build.
+- **Duration** (existing control): duration of each H3 clip, not the episode.
+- **Generation mode** (existing control): OFF = T2VA without images; ON =
+  Ref2VA using the four existing reference image inputs. The original matching
+  system guide is reused verbatim with an added production JSON contract.
+- Existing seed, resolution, steps, VSR and all model names are unchanged.
 
-Output: `request` (JSON string).
+The super writer runs a single native TextGenerateV2 call prior to producing
+a batch. Its plain-text marker envelope is parsed into a canonical JSON object by Python and validated before generation. The language model does not need to escape dialogue quotes or newlines. Valid legacy JSON is also accepted. The original Simple Prompt
+Batcher class receives three connected string fields (prepend, prompts, append).
+A second, hidden instance inside the H3 subgraph is used for production;
+the existing manual instance is untouched. Final prompt preview follows the
+selected route. The generated material is not automatically assembled or trimmed.
 
-### Production Instructions
+For a first test, use 26 seconds episode duration and existing 13-second clip
+setting (two clips; actual duration based on the graph's frame rounding).
+All clips have the existing fixed length. The episode target is rounded up
+to whole clips; the final clip is instructed to resolve and hold its ending.
+Long productions remain subject to the installed native generator's actual
+output and context limits. Incomplete or malformed output fails before sampling,
+rather than silently rendering an incomplete episode. No automatic chunked
+LLM continuation is implemented in this first version.
 
-Inputs: `request`, `native_guide`, `frame_count`, `ref2va`.
-Outputs: `system_prompt`, `user_prompt`, `max_length`, `expected_segments`.
+## Validation
 
-The system prompt keeps the native H3 guide as the authority for shot syntax,
-dialogue markup, timing and reference semantics, and replaces only its
-single-video response layout with the production envelope. The number of clip
-segments is derived from the episode duration at 24 fps:
+The v4 workflow JSON is unchanged. Local pure Python tests for the new envelope, embedded quotes, legacy JSON, incomplete outputs and lazy list routing passed. No live
+ComfyUI instance or GPU render was available to test the installed native node
+versions and full graph execution. This is an additive experimental release.
 
-```
-segments = ceil(episode_seconds * 24 / frame_count)
-```
+## Upgrade from v0.1
 
-### Episode JSON to Batcher
+Replace the existing custom-node folder with this folder (or overwrite its __init__.py); restart ComfyUI. Keep the same workflow JSON. A bounded preview of any rejected output will be printed in the local console for diagnosis.
 
-Accepted model output, exactly one envelope per response, delimiters on their
-own line:
+## v0.3 — immediate DWD pixel capture
 
-```
-<<<PREPEND>>>
-shared art direction, character identities, locations
-<<<PROMPTS>>>
-<<<CLIP>>>
-[Shot 1] 00:00.000 ...
-<<<CLIP>>>
-[Shot 1] 00:00.000 ...
-<<<APPEND>>>
-overall_soundscape: ...
-non_diegetic_music: ...
-<<<END>>>
-```
+All v0.2 nodes and behavior are retained. The additional
+`RiverfieldSamplerDWDCapture` node invokes the installed native
+`SamplerCustomAdvanced` and installed piFlow `DWD Decode` for each
+individual list item, in the same node call. It returns both native
+latents and the DWD images. The workflow v6 uses the pixel output in
+CreateVideo and retains native audio VAE decoding, merge and VSR paths.
 
-The parser also accepts:
+This avoids losing the first clips in a list longer than piFlow's four-run
+pixel cache. No piFlow source modification or cache-size increase is needed.
+Captured images remain referenced in host memory until downstream nodes
+have consumed them. Long productions still need sufficient RAM; this
+version does not persist each clip to disk or provide crash recovery.
 
-- a fenced ```` ``` ```` block around the whole answer,
-- one leading ` thinking...</think>` reasoning block,
-- a legacy strict JSON object `{"prepend", "prompts", "append"}`,
-- output that omits the `<<<CLIP>>>` markers but still has unambiguous `[Shot 1]` lines.
+Install by replacing the v0.2 nodepack files in the existing
+ComfyUI-Riverfield-SuperPrompt directory (backup first), then restart ComfyUI
+and import v6. Do not restart a session containing unsaved renders that
+you still want to recover. Native ComfyUI and piFlow remain dependencies.
 
-Validation rejects empty fields, a wrong number of clips, a clip that does not
-start with `[Shot 1]`, or any text outside the envelope. On failure the node
-raises before sampling and prints a bounded preview of the raw model output to
-the console, so the problem is visible without dumping the full response.
-
-Because Python owns the encoding, the language model never has to escape
-dialogue quotes or newlines.
-
-### Super Prompt Priority
-
-`INPUT_IS_LIST` + lazy evaluation: only the selected branch is resolved, so a
-long manual prompt list or an expensive generator is not executed when switched
-off. The switch is a single boolean and OFF is the default in the bundled
-workflow.
-
-## Workflow
-
-`workflows/pi-H3-1_5-DWD-Control-Center-v4-SuperPrompt.json` is the reference
-graph. It also needs, besides this node:
-
-- [Simple Prompt Batcher](https://github.com/ai-joe-git/ComfyUI-Simple-Prompt-Batcher)
-- [RiverField nodes](https://github.com/ai-joe-git/riverfield-nodes) (timeline planners, DWD sampler)
-- [RiverField H3 SLA Attention (ROCm)](https://github.com/ai-joe-git/comfyui-h3-sla-attention-rocm)
-- [ComfyUI H3 Text Encoders](https://github.com/ai-joe-git/ComfyUI-H3-Text-Encoders)
-- pi-Flow, RelayVSR and the MiniMax-H3 model pack
-
-The manual batcher instance stays in the graph. Production uses a second,
-hidden batcher inside the H3 subgraph; the route is chosen by the priority
-switch right before generation, and the prompt preview follows the selected
-branch.
-
-## Behaviour and limits
-
-- Each clip is generated independently at the same configured frame length.
-  The episode target is rounded up to whole clips; the last clip is instructed
-  to resolve the story and hold an intentional ending.
-- Timelines restart at `[Shot 1] 00:00.000` in every clip; the global episode
-  clock is never used locally.
-- Long productions are still bounded by the installed native text generator's
-  context and output limits. There is no automatic chunked continuation in this
-  version: incomplete or malformed output fails instead of rendering a partial
-  episode.
-
-## Development
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-The tests cover the envelope parser, quoted dialogue, legacy JSON, fenced and
-reasoning-wrapped answers, incomplete output, lazy list routing and the segment
-arithmetic. They do not require ComfyUI.
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+The node loads `SamplerCustomAdvanced` from ComfyUI and `DWD Decode` from the
+installed piFlow pack at call time, so neither is copied nor patched here.

@@ -225,13 +225,64 @@ class RiverfieldPromptPriority:
         return (list(value),)
 
 
+class RiverfieldSamplerDWDCapture:
+    """Run the native sampler and immediately capture this item's DWD pixels.
+
+    Do not set INPUT_IS_LIST: Comfy maps the node over the prompt list, and
+    every call captures its own pixels before the next sampling call starts.
+    """
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "noise": ("NOISE",),
+            "guider": ("GUIDER",),
+            "sampler": ("SAMPLER",),
+            "sigmas": ("SIGMAS",),
+            "latent_image": ("LATENT",),
+        }}
+
+    RETURN_TYPES = ("LATENT", "LATENT", "IMAGE")
+    RETURN_NAMES = ("output", "denoised_output", "pixels")
+    FUNCTION = "sample_and_capture"
+    CATEGORY = CATEGORY
+
+    def sample_and_capture(self, noise, guider, sampler, sigmas, latent_image):
+        # Use the installed upstream implementations, not a copied sampler.
+        import nodes
+        from comfy_extras.nodes_custom_sampler import SamplerCustomAdvanced
+
+        decoder_cls = nodes.NODE_CLASS_MAPPINGS.get("DWD Decode")
+        if decoder_cls is None:
+            raise RuntimeError("Riverfield DWD capture requires the installed piFlow DWD Decode node.")
+        decoder = decoder_cls()
+        decode = getattr(decoder, decoder.FUNCTION)
+
+        execute = getattr(SamplerCustomAdvanced, "execute", None)
+        if execute is None:
+            execute = SamplerCustomAdvanced().sample
+        result = execute(noise=noise, guider=guider, sampler=sampler,
+                         sigmas=sigmas, latent_image=latent_image)
+        outputs = getattr(result, "result", result)
+        sampled, denoised = outputs
+        # Decode the very same latent object before another sampler call can
+        # evict it from piFlow's bounded pixel cache.
+        pixels, = decode(samples=sampled)
+        # Retain our own reference beyond piFlow cache eviction. Host memory
+        # avoids holding all output frames on the compute device.
+        pixels = pixels.detach().cpu()
+        print(f"[Riverfield DWD Capture] Captured {pixels.shape[0]} frames immediately after sampling.")
+        return (sampled, denoised, pixels)
+
+
 NODE_CLASS_MAPPINGS = {
+    "RiverfieldSamplerDWDCapture": RiverfieldSamplerDWDCapture,
     "RiverfieldEpisodeRequest": RiverfieldEpisodeRequest,
     "RiverfieldEpisodeInstructions": RiverfieldEpisodeInstructions,
     "RiverfieldEpisodeJSON": RiverfieldEpisodeJSON,
     "RiverfieldPromptPriority": RiverfieldPromptPriority,
 }
 NODE_DISPLAY_NAME_MAPPINGS = {
+    "RiverfieldSamplerDWDCapture": "Riverfield — Sampler + DWD Capture",
     "RiverfieldEpisodeRequest": "Riverfield — Episode Brief",
     "RiverfieldEpisodeInstructions": "Riverfield — Production Instructions",
     "RiverfieldEpisodeJSON": "Riverfield — Episode JSON to Batcher",

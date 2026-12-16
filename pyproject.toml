@@ -1,7 +1,7 @@
 [project]
 name = "riverfield-super-prompt"
-description = "Episode-level prompt planner for MiniMax-H3 workflows: turns a written brief into a validated multi-clip prompt envelope and routes it into Simple Prompt Batcher."
-version = "0.2.0"
+description = "Episode-level prompt planner for MiniMax-H3 workflows: turns a written brief into a validated multi-clip prompt envelope, routes it into Simple Prompt Batcher, and captures DWD pixels right after sampling."
+version = "0.3.0"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = []
